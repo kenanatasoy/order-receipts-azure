@@ -6,7 +6,7 @@ targetScope = 'resourceGroup'
 param location string = resourceGroup().location
 param env string = 'demo'
 
-@description('Full image reference in this ACR, e.g. <acr>.azurecr.io/order-receipts:1. Empty = infra only.')
+@description('Full image reference, e.g. ghcr.io/kenanatasoy/order-receipts-azure:<sha> or <acr>.azurecr.io/order-receipts:1. Empty = infra only.')
 param image string = ''
 
 var suffix = uniqueString(resourceGroup().id)
@@ -128,7 +128,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
     managedEnvironmentId: cae.id
     configuration: {
       ingress: { external: true, targetPort: 8080 }
-      registries: [{ server: acr.properties.loginServer, identity: appIdentity.id }]
+      // Pull with the managed identity from ACR; a public image (e.g. ghcr.io) needs no registry entry.
+      registries: startsWith(image, acr.properties.loginServer) ? [{ server: acr.properties.loginServer, identity: appIdentity.id }] : []
     }
     template: {
       containers: [
