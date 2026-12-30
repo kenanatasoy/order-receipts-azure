@@ -1,0 +1,20 @@
+# Local Azure emulators: Service Bus (needs SQL Server) and Azurite.
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Local_Dev_Only_1"
+  servicebus:
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    depends_on: [sqlserver]
+    ports: ["5672:5672"]
+    environment:
+      ACCEPT_EULA: "Y"
+      SQL_SERVER: sqlserver
+      MSSQL_SA_PASSWORD: "Local_Dev_Only_1"
+    volumes:
+      - ../../src/test/resources/servicebus-config.json:/ServiceBus_Emulator/ConfigFiles/Config.json
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    ports: ["10000:10000"]
