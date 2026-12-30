@@ -1,0 +1,36 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21', cache: maven }
+      - name: Unit + integration tests on Azure emulators
+        run: chmod +x mvnw && ./mvnw -B verify
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bicep build + lint
+        run: |
+          az bicep install
+          az bicep build --file infra/bicep/main.bicep --stdout > /dev/null
+          az bicep lint --file infra/bicep/main.bicep
+      - uses: azure/setup-helm@v4
+      - name: Helm lint + render + schema check
+        run: |
+          S="--set workloadIdentity.clientId=00000000-0000-0000-0000-000000000000 --set azure.serviceBusNamespace=sb.servicebus.windows.net --set azure.storageAccountEndpoint=https://st.blob.core.windows.net"
+          helm lint deploy/helm/order-receipts $S
+          helm template t deploy/helm/order-receipts $S > rendered.yaml
+          curl -sL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          ./kubeconform -strict -summary rendered.yaml
+  image:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t order-receipts:${{ github.sha }} .
