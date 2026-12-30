@@ -1,0 +1,33 @@
+image:
+  repository: crordersdev.azurecr.io/order-receipts
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+# Client ID of the user-assigned managed identity (Bicep output appClientId)
+workloadIdentity:
+  clientId: ""
+
+serviceAccount:
+  name: order-receipts
+
+azure:
+  serviceBusNamespace: ""   # Bicep output serviceBusNamespace
+  queue: orders
+  storageAccountEndpoint: "" # Bicep output storageBlobEndpoint
+  container: receipts
+  maxConcurrentCalls: 4
+
+resources:
+  requests: { cpu: 250m, memory: 384Mi }
+  limits: { memory: 768Mi }
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  minAvailable: 1

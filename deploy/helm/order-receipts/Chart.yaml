@@ -1,0 +1,6 @@
+apiVersion: v2
+name: order-receipts
+description: Order receipts service on AKS (Workload Identity, Service Bus, Blob Storage)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
