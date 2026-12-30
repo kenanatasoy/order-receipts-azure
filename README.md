@@ -44,7 +44,28 @@ curl -i -X POST localhost:8080/api/orders -H 'Content-Type: application/json' \
 curl localhost:8080/api/orders/o-1/receipt
 ```
 
-## Deploy to Azure
+## Verified on Azure
+
+Deployed once to a real subscription (North Europe) with `infra/bicep/containerapps.bicep`, the low-cost
+**Azure Container Apps** variant of the same infrastructure: the image built by GitHub Actions
+(`ghcr.io/kenanatasoy/order-receipts-azure`), Service Bus Standard, Storage, Log Analytics and a
+user-assigned managed identity with RBAC only (no keys). An order posted to the public endpoint was consumed
+from Service Bus and its receipt read back from Blob Storage:
+
+![End-to-end run on Azure](docs/azure-e2e.png)
+
+![Resources in the demo resource group](docs/azure-resources.png)
+
+The resource group was deleted right after the run.
+
+```bash
+az group create -n rg-orders-demo -l northeurope
+az deployment group create -g rg-orders-demo -f infra/bicep/containerapps.bicep -p location=northeurope   # infra
+az deployment group create -g rg-orders-demo -f infra/bicep/containerapps.bicep -p location=northeurope \
+  image=ghcr.io/kenanatasoy/order-receipts-azure:<tag>                                                  # app
+```
+
+## Deploy to Azure (AKS)
 
 ```bash
 az group create -n rg-orders-dev -l westeurope
