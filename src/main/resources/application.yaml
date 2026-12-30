@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: order-receipts
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+server:
+  shutdown: graceful
+app:
+  azure:
+    service-bus:
+      connection-string: ${SERVICEBUS_CONNECTION_STRING:}
+      namespace: ${SERVICEBUS_NAMESPACE:}        # e.g. sb-orders-dev.servicebus.windows.net
+      queue: ${SERVICEBUS_QUEUE:orders}
+      max-concurrent-calls: ${SERVICEBUS_MAX_CONCURRENT_CALLS:4}
+    storage:
+      connection-string: ${STORAGE_CONNECTION_STRING:}
+      account-endpoint: ${STORAGE_ACCOUNT_ENDPOINT:} # e.g. https://storders.blob.core.windows.net
+      container: ${STORAGE_CONTAINER:receipts}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
