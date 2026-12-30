@@ -1,0 +1,104 @@
+# Azure DevOps pipeline: test on emulators -> Bicep what-if/deploy -> build & push to ACR -> Helm deploy to AKS.
+# Prerequisites in the Azure DevOps project:
+#   - Service connection "azure-orders" (workload identity federation, Contributor + User Access Administrator on the RG)
+#   - Variable group "orders-dev" with: resourceGroup, location
+trigger:
+  branches: { include: [main] }
+pr:
+  branches: { include: [main] }
+
+variables:
+  - group: orders-dev
+  - name: azureServiceConnection
+    value: azure-orders
+  - name: imageName
+    value: order-receipts
+
+stages:
+  - stage: Test
+    jobs:
+      - job: verify
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - task: JavaToolInstaller@0
+            inputs: { versionSpec: '21', jdkArchitectureOption: x64, jdkSourceOption: PreInstalled }
+          - script: chmod +x mvnw && ./mvnw -B verify
+            displayName: Unit + integration tests (Service Bus emulator, Azurite via Testcontainers)
+          - task: PublishTestResults@2
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: '**/target/*-reports/TEST-*.xml'
+
+  - stage: Infra
+    dependsOn: Test
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: bicep
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - task: AzureCLI@2
+            displayName: Bicep what-if
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                az deployment group what-if -g $(resourceGroup) \
+                  --template-file infra/bicep/main.bicep --parameters infra/bicep/main.dev.bicepparam
+          - task: AzureCLI@2
+            name: deploy
+            displayName: Bicep deploy
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                out=$(az deployment group create -g $(resourceGroup) -n orders-$(Build.BuildId) \
+                  --template-file infra/bicep/main.bicep --parameters infra/bicep/main.dev.bicepparam \
+                  --query properties.outputs -o json)
+                for k in acrLoginServer aksName appClientId serviceBusNamespace storageBlobEndpoint; do
+                  echo "##vso[task.setvariable variable=$k;isOutput=true]$(echo "$out" | jq -r ".$k.value")"
+                done
+
+  - stage: Deploy
+    dependsOn: Infra
+    variables:
+      acrLoginServer: $[ stageDependencies.Infra.bicep.outputs['deploy.acrLoginServer'] ]
+      aksName: $[ stageDependencies.Infra.bicep.outputs['deploy.aksName'] ]
+      appClientId: $[ stageDependencies.Infra.bicep.outputs['deploy.appClientId'] ]
+      serviceBusNamespace: $[ stageDependencies.Infra.bicep.outputs['deploy.serviceBusNamespace'] ]
+      storageBlobEndpoint: $[ stageDependencies.Infra.bicep.outputs['deploy.storageBlobEndpoint'] ]
+    jobs:
+      - deployment: aks
+        environment: orders-dev
+        pool: { vmImage: ubuntu-latest }
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - task: AzureCLI@2
+                  displayName: Build image in ACR
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az acr build -r ${ACRLOGINSERVER%%.*} -t $(imageName):$(Build.SourceVersion) .
+                - task: AzureCLI@2
+                  displayName: Helm upgrade
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az aks get-credentials -g $(resourceGroup) -n $(aksName) --overwrite-existing
+                      kubelogin convert-kubeconfig -l azurecli
+                      helm upgrade --install order-receipts deploy/helm/order-receipts \
+                        --namespace order-receipts --create-namespace --wait --atomic --timeout 5m \
+                        --set image.repository=$(acrLoginServer)/$(imageName) \
+                        --set image.tag=$(Build.SourceVersion) \
+                        --set workloadIdentity.clientId=$(appClientId) \
+                        --set azure.serviceBusNamespace=$(serviceBusNamespace) \
+                        --set azure.storageAccountEndpoint=$(storageBlobEndpoint)
