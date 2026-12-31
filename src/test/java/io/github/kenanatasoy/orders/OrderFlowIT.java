@@ -121,10 +121,12 @@ class OrderFlowIT {
         }
         try (var dlq = builder.receiver().queueName("orders").subQueue(SubQueue.DEAD_LETTER_QUEUE).buildClient()) {
             await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
-                var msgs = dlq.receiveMessages(1, Duration.ofSeconds(2)).stream().toList();
+                // peek instead of receive+complete: no settlement round-trip, so no flaky link-closure errors
+                var msgs = dlq.peekMessages(10).stream()
+                        .filter(m -> "poison-1".equals(m.getMessageId()))
+                        .toList();
                 assertThat(msgs).isNotEmpty();
                 assertThat(msgs.get(0).getDeadLetterReason()).isEqualTo("InvalidJson");
-                dlq.complete(msgs.get(0));
             });
         }
     }
